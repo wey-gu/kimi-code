@@ -16,13 +16,6 @@ import type { ILogService } from '#/_base/log/log';
 import type { IAgentStateService } from '#/agent/state/agentState';
 import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { splitSettledToolContent } from '#/agent/toolExecutor/toolResult';
-import {
-  hasSettledToolResult,
-  settledToolIsError,
-  settledToolNote,
-  toolExecutionMetadata,
-} from '#/agent/toolExecutor/toolPrepared';
 import type { ActiveTurnPrompts, AgentPromptProjection, PendingTurn } from './promptProjection';
 import {
   pairedRequestMessages,
@@ -253,8 +246,8 @@ export class AgentTurnProjection {
 
   enrich(
     event: LoopEmitted,
-    toolExecutor: IAgentToolExecutorService,
-    fallbackHandlers?: Pick<IAgentToolExecutorService, 'handler'>,
+    _toolExecutor: IAgentToolExecutorService,
+    _fallbackHandlers?: Pick<IAgentToolExecutorService, 'handler'>,
   ): LoopEmitted {
     switch (event.type) {
       case 'prompt.notified': {
@@ -262,45 +255,6 @@ export class AgentTurnProjection {
         if (this.active === undefined || promptId === undefined) return event;
         return { type: 'prompt.steered', promptIds: [promptId], messages: [event.message] };
       }
-      case 'tool.started': {
-        const handler =
-          event.taskId === undefined
-            ? undefined
-            : (toolExecutor.handler(event.taskId) ?? fallbackHandlers?.handler(event.taskId));
-        const prepared = handler?.snapshot().prepared;
-        const execution = prepared === undefined
-          ? undefined
-          : toolExecutionMetadata(prepared, event.toolCall.name);
-        return { ...event, display: execution?.display };
-      }
-      case 'tool.ended': {
-        const handler =
-          event.taskId === undefined
-            ? undefined
-            : (toolExecutor.handler(event.taskId) ?? fallbackHandlers?.handler(event.taskId));
-        const snapshot = handler?.snapshot();
-        const settled = snapshot?.result;
-        const hasResult = settled !== undefined && hasSettledToolResult(settled);
-        const toolMessage = event.outcome.message;
-        const { output, note } = settled === undefined
-          ? { output: toolMessage.content, note: undefined }
-          : splitSettledToolContent(settled, hasResult ? settledToolNote(snapshot) : undefined);
-        return {
-          ...event,
-          result: {
-            output,
-            isError: event.outcome.type !== 'succeeded'
-              ? true
-              : settled === undefined ? undefined : settledToolIsError(snapshot),
-            note,
-            durationMs: toolMessage.attributes?.durationMs,
-            stopTurn: hasResult ? settled?.stopTurn : undefined,
-            stopTurnReason: hasResult ? settled?.stopTurnReason : undefined,
-          },
-        };
-      }
-      case 'step.ended':
-        return event.timing === undefined ? { ...event, timing: this.active?.current?.timing } : event;
       case 'turn.ended': {
         const active = this.active;
         const promptOnly = this.promptOnlyTurnIds.has(event.turnId);

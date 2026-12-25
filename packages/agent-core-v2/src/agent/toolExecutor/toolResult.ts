@@ -1,4 +1,5 @@
 import type { ContentPart, ToolCall } from '@moonshot-ai/core/llm/message';
+import { splitSettledToolContent, type ToolOutputContent } from '@moonshot-ai/core/loop/index';
 import { textToolContent } from '@moonshot-ai/core/tool/tool-executor';
 import type {
   ToolCallRejection,
@@ -18,7 +19,7 @@ import {
   type AgentToolResultFields,
 } from './toolPrepared';
 
-export type ToolOutputContent = string | ContentPart[];
+export { splitSettledToolContent, type ToolOutputContent } from '@moonshot-ai/core/loop/index';
 
 export interface AgentToolResultData {
   readonly output: ToolOutputContent;
@@ -102,17 +103,6 @@ export function rejectedToolResult(context: AgentToolAfterContext, text: string)
       },
     },
   };
-}
-
-export function splitSettledToolContent(
-  result: ToolResult,
-  note: string | undefined,
-): { readonly output: ToolOutputContent; readonly note: string | undefined } {
-  const content = result.content;
-  const last = content.at(-1);
-  const hasNote = note !== undefined && last?.type === 'text' && last.text === note;
-  const parts = hasNote ? content.slice(0, -1) : content;
-  return { output: joinedTextOrParts(parts), note: hasNote ? note : undefined };
 }
 
 export function normalizeToolResultData(data: AgentToolResultData): AgentToolResultData {
@@ -234,7 +224,7 @@ export function toolResultDataOf(
   const fields = context.fields;
   const note = typeof fields['note'] === 'string' ? fields['note'] : undefined;
   const base = {
-    output: joinedTextOrParts(context.result.content),
+    output: splitSettledToolContent(context.result, undefined).output,
     ...(context.result.stopTurn === true ? { stopTurn: true as const } : {}),
     ...(context.result.stopTurnReason === undefined ? {} : { stopTurnReason: context.result.stopTurnReason }),
   };
@@ -269,12 +259,6 @@ export function openFieldsFromResultData(data: AgentToolResultData): AgentToolRe
     ...(data.spill === undefined ? {} : { spill: data.spill }),
     ...(data.truncated === undefined ? {} : { truncated: data.truncated }),
   };
-}
-
-function joinedTextOrParts(parts: readonly ContentPart[]): ToolOutputContent {
-  return parts.every((part) => part.type === 'text')
-    ? parts.map((part) => part.type === 'text' ? part.text : '').join('')
-    : [...parts];
 }
 
 function outputText(output: ToolOutputContent, separator = '\n'): string {
