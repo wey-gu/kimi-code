@@ -1,11 +1,35 @@
-import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FileTokenStorage } from '../src/storage';
 import type { TokenInfo } from '../src/types';
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  return { ...actual, renameSync: vi.fn(actual.renameSync) };
+});
+
+function blockReplace(code: string): void {
+  vi.mocked(renameSync).mockImplementationOnce(() => {
+    throw Object.assign(new Error(code), { code });
+  });
+}
+
+function onPlatform(platform: NodeJS.Platform): void {
+  vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
+}
 
 function makeTmpDir(): string {
   const dir = join(
@@ -158,7 +182,6 @@ describe('FileTokenStorage', () => {
 
   it('save() leaves no *.tmp.* sibling once the rename completes', async () => {
     await storage.save('kimi-code', sampleToken());
-    const { readdirSync } = await import('node:fs');
     const entries = readdirSync(dir);
     const tmps = entries.filter((name) => name.startsWith('kimi-code.json.tmp.'));
     expect(tmps).toEqual([]);
@@ -191,5 +214,49 @@ describe('FileTokenStorage', () => {
     expect(loaded?.refreshToken).toBe('r');
     expect(typeof loaded?.scope).toBe('string');
     expect(typeof loaded?.tokenType).toBe('string');
+  });
+
+  describe('while another program holds the credentials file', () => {
+    beforeEach(async () => {
+      await storage.save('kimi-code', sampleToken({ refreshToken: 'retired' }));
+      vi.mocked(renameSync).mockClear();
+    });
+
+    afterEach(() => {
+      vi.mocked(renameSync).mockReset();
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    });
+
+    it('keeps the new login on Windows once the file is released', async () => {
+      onPlatform('win32');
+      blockReplace('EPERM');
+      blockReplace('EACCES');
+      blockReplace('EBUSY');
+
+      await storage.save('kimi-code', sampleToken({ refreshToken: 'rotated' }));
+
+      expect(vi.mocked(renameSync)).toHaveBeenCalledTimes(4);
+      expect((await storage.load('kimi-code'))?.refreshToken).toBe('rotated');
+      expect(readdirSync(dir)).toEqual(['kimi-code.json']);
+    });
+
+    it.each([
+      { platform: 'win32', code: 'EPERM', attempts: 100 },
+      { platform: 'win32', code: 'EXDEV', attempts: 1 },
+      { platform: 'linux', code: 'EPERM', attempts: 1 },
+    ] as const)('reports $code on $platform after $attempts attempts and leaves the old login in place', async ({ platform, code, attempts }) => {
+      onPlatform(platform);
+      vi.useFakeTimers();
+      for (let i = 0; i < attempts; i += 1) blockReplace(code);
+
+      const saving = expect(storage.save('kimi-code', sampleToken({ refreshToken: 'rotated' }))).rejects.toMatchObject({ code });
+      await vi.runAllTimersAsync();
+      await saving;
+
+      expect(vi.mocked(renameSync)).toHaveBeenCalledTimes(attempts);
+      expect((await storage.load('kimi-code'))?.refreshToken).toBe('retired');
+      expect(readdirSync(dir)).toEqual(['kimi-code.json']);
+    });
   });
 });

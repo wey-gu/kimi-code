@@ -24,6 +24,29 @@ export interface TokenStorage {
   list(): Promise<string[]>;
 }
 
+const WINDOWS_REPLACE_RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const WINDOWS_REPLACE_ATTEMPTS = 100;
+const WINDOWS_REPLACE_RETRY_INTERVAL_MS = 10;
+
+async function replaceFile(source: string, target: string): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      renameSync(source, target);
+      return;
+    } catch (error) {
+      if (!isTransientWindowsReplaceError(error) || attempt === WINDOWS_REPLACE_ATTEMPTS) throw error;
+    }
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, WINDOWS_REPLACE_RETRY_INTERVAL_MS);
+    });
+  }
+}
+
+function isTransientWindowsReplaceError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
+  return process.platform === 'win32' && code !== undefined && WINDOWS_REPLACE_RETRY_CODES.has(code);
+}
+
 export class FileTokenStorage implements TokenStorage {
   private readonly dir: string;
 
@@ -81,7 +104,7 @@ export class FileTokenStorage implements TokenStorage {
     }
     try {
       chmodSync(tmp, 0o600);
-      renameSync(tmp, target);
+      await replaceFile(tmp, target);
     } catch (error) {
       try {
         unlinkSync(tmp);
