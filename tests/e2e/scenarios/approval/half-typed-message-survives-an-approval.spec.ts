@@ -2,8 +2,8 @@ import { agent, bash, held, say } from '@moonshot-ai/testkit/model';
 
 import { expect, scenario } from '../../support/scenario';
 
-scenario(
-  'keeps the message in the input while a background agent asks for approval, after an approval and after a rejection',
+for (let round = 1; round <= 8; round += 1) scenario(
+  `round ${round} keeps the message in the input while a background agent asks for approval, after an approval and after a rejection`,
   { except: { acp: 'The editor owns the input box; the protocol does not carry an unsent message.' } },
   async ({ product, model, workspace }) => {
     const helper = { description: 'Write the notes', prompt: 'Write one.txt, then two.txt.' };
@@ -41,7 +41,8 @@ scenario(
     await workspace.expectMissing('two.txt');
 
     model.expectCacheBreak('undo rewrites the history', { at: 'history', keepsBefore: draft });
-    model.hold('done').release();
+    if (round % 2 === 0) setTimeout(() => model.hold('done').release(), 1500);
+    else model.hold('done').release();
     await model.hold('told').reached();
     model.hold('told').release();
     await product.waitIdle();
